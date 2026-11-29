@@ -47,9 +47,7 @@ function renderTable() {
         ${PRICES.concat(s.price && !PRICES.includes(s.price) ? [s.price] : []).map((p) => `<option value="${p}" ${s.price === p ? 'selected' : ''}>${ribu(p)}</option>`).join('')}
         <option value="custom">Custom…</option>
       </select></span>`}
-      <span class="act">${playButton(s)}${s.price === 0 && !s.paid
-        ? '<span class="badge muted freebadge">Free</span>'
-        : `<button class="paidbtn ${s.paid ? 'on' : ''}" data-paid="${s.id}" aria-pressed="${s.paid}">${s.paid ? '✓ Paid' : 'Mark paid'}</button>`}</span>
+      <span class="act">${playButton(s)}${`<button class="paidbtn ${s.paid ? 'on' : ''}" data-paid="${s.id}" aria-pressed="${s.paid}">${s.paid ? '✓ Paid' : 'Mark paid'}</button>`}</span>
     </div>`).join('');
 }
 
@@ -84,12 +82,7 @@ export function parsePrice(str) {
   return Math.round(k || n < 1000 ? n * 1000 : n);
 }
 
-// Free/Revision (harga 0) tidak perlu ditagih: langsung ditandai Paid.
 async function savePrice(id, price) {
-  if (price === 0) {
-    if (await updateSong(id, { price: 0, paid: true }, ctx.renderAll)) toast('Free — marked as paid');
-    return;
-  }
   if (await updateSong(id, { price }, ctx.renderAll)) toast('Price saved');
 }
 
