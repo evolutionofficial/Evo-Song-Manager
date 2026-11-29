@@ -84,7 +84,12 @@ export function parsePrice(str) {
   return Math.round(k || n < 1000 ? n * 1000 : n);
 }
 
+// Free/Revision (harga 0) tidak perlu ditagih: langsung ditandai Paid.
 async function savePrice(id, price) {
+  if (price === 0) {
+    if (await updateSong(id, { price: 0, paid: true }, ctx.renderAll)) toast('Free — marked as paid');
+    return;
+  }
   if (await updateSong(id, { price }, ctx.renderAll)) toast('Price saved');
 }
 
