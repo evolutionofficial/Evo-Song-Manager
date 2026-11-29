@@ -3,14 +3,17 @@ import { sb } from '/js/core/supabase.js';
 import { $, toast } from '/js/core/ui.js';
 import { on } from '/js/core/guard.js';
 import { ribu, esc, fmtDate } from '/js/core/format.js';
-import { state, vocSongs } from './data.js';
+import { state } from './data.js';
 
 let ctx;
 let repFrom = null;
 
 export function open(id) {
   const s = state.songs.find((x) => x.id === id);
-  const cands = vocSongs().filter((x) => x.id !== id)
+  if (!s) return;
+  // Kandidat = file lain milik vokalis lagu ini (bukan vokalis di tab yang sedang terbuka),
+  // supaya tombol juga jalan dari halaman Revisions.
+  const cands = state.songs.filter((x) => x.vocalist_id === s.vocalist_id && !x.deleted && x.id !== id)
     .sort((a, b) => new Date(b.file_mtime || 0) - new Date(a.file_mtime || 0));
   if (!cands.length) return toast('No other files from this vocalist to use as a revision yet', 'bad');
   if (s.accepted_at) return toast('This song was accepted by the vocalist (locked). Unlock it first.', 'bad');
