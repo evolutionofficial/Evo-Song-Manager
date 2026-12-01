@@ -72,10 +72,22 @@ const plainCand = (c) => (c
 // facingMode 'user' disebut eksplisit: di HP, tanpa ini browser boleh memilih kamera belakang,
 // dan yang dibutuhkan rapat adalah wajah orangnya. 'ideal' bukan 'exact' supaya laptop yang
 // hanya punya satu kamera tidak gagal sama sekali.
+// Ukuran mengikuti orientasi layar: HP tegak diminta 480x640 (bukan 640x480). Meminta landscape
+// pada HP tegak membuat sebagian perangkat memotong/meregangkan gambar sehingga wajah terlihat melebar.
+const isPortrait = () => { try { return matchMedia('(orientation: portrait)').matches; } catch { return false; } };
+// 720p, dengan sisi panjang mengikuti orientasi layar. Gambar "melebar" di HP tegak terjadi saat
+// kamera diminta 4:3 mendatar padahal layar tegak; ukuran yang searah dengan layar tidak
+// perlu diskalakan, jadi tidak ada yang meregang.
+export const camSize = () => (isPortrait() ? { width: { ideal: 720 }, height: { ideal: 1280 } } : { width: { ideal: 1280 }, height: { ideal: 720 } });
 const CAM = {
-  width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 },
+  get width() { return camSize().width; },
+  get height() { return camSize().height; },
+  frameRate: { ideal: 30 },
   facingMode: { ideal: 'user' },
 };
+// Batas kiriman video wajah. Tanpa batas, WebRTC memulai dari bitrate sangat rendah dan gambar
+// pecah-pecah lama sebelum membaik. Resolusi dipertahankan, frame rate yang boleh turun.
+const CAM_BITRATE = 1_500_000;
 
 // Layar DAW penuh tulisan kecil, jadi yang diutamakan KETAJAMAN, bukan kehalusan gerak:
 // resolusi tinggi dengan frame rate rendah. Kebalikan dari setelan kamera. Kalau nanti terasa
@@ -109,6 +121,8 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
   let muted = false;
   let wantVideo = false;
   let camSender = null;
+  let resumingCam = false;
+  let camPaused = false;       // kamera dilepas karena app ditinggalkan (pengirim tetap ada)
   let micSender = null;        // supaya sumber suara bisa ditukar tanpa memutus panggilan
   let musicMode = false;       // true = jalur mutu musik (pemroses suara bicara dimatikan)
   let negotiatedMusic = false; // mode musik yang SUDAH tersampaikan lewat SDP
@@ -160,6 +174,31 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
     try { onState?.(s, info); } catch (_) { /* tampilan tidak boleh menjatuhkan panggilan */ }
   };
   const oops = (e) => { try { onError?.(e); } catch (_) {} };
+
+  /** Batas bitrate + prioritas ketajaman untuk video wajah. Aman dipanggil berulang; kalau
+   *  perundingan belum selesai (encodings kosong), dicoba lagi saat sambungan 'live'. */
+  async function tuneVideo() {
+    const s = camSender;
+    if (!s) return;
+    try {
+      const p = s.getParameters();
+      if (!p.encodings || !p.encodings.length) return;
+      p.encodings[0].maxBitrate = CAM_BITRATE;
+      p.encodings[0].maxFramerate = 30;
+      p.degradationPreference = 'maintain-resolution';
+      await s.setParameters(p);
+    } catch (_) { /* browser yang menolak: pakai bawaan */ }
+  }
+
+  // HP diputar saat panggilan: ukuran kamera diselaraskan dengan layar yang baru.
+  try {
+    const mq = matchMedia('(orientation: portrait)');
+    const onTurn = () => {
+      const t = camSender?.track;
+      if (t && t.readyState === 'live') t.applyConstraints({ ...camSize(), frameRate: { ideal: 30 } }).catch(() => {});
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onTurn); else mq.addListener?.(onTurn);
+  } catch (_) {}
 
   /** Tukar track kamera yang sedang terkirim dengan kamera `want`, tanpa perundingan ulang.
    *  Track lama dihentikan DULU: iOS tidak bisa membuka dua kamera sekaligus, jadi meminta
@@ -282,6 +321,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
       const s = pc.connectionState;
       if (s === 'connected') {
         clearTimeout(stuckTimer); stuckTimer = null; clearTimeout(failTimer); clearTimeout(discTimer); failTimer = discTimer = null;
+        tuneVideo();
         set('live');
       }
       else if (s === 'connecting') set('connecting');
@@ -508,7 +548,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
     // pengirimnya; track-nya dihentikan lewat setScreen(false) atau saat panel ditutup.
     screenSender = null; screenAudioSender = null;
     try { pc?.close(); } catch (_) {}
-    pc = null; local = null; remote = null; camSender = null; micSender = null;
+    pc = null; local = null; remote = null; camSender = null; camPaused = false; micSender = null;
     negotiatedMusic = false;
     // screenTrack dan screenStream sengaja DIPERTAHANKAN — lihat catatan di atas. Kalau
     // di-null-kan di sini tanpa dihentikan, browser terus merekam layar tanpa ada lagi yang
@@ -606,6 +646,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
           camFail = null;
           local.addTrack(t);
           camSender = pc.addTrack(t, local);
+          setTimeout(tuneVideo, 1500);
           set(state, { video: true, cam: null });
           return true;
         } else if (!on && camSender) {
@@ -618,6 +659,41 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
         }
         return !!camSender;
       } catch (e) { oops(e); return !!camSender; }
+    },
+
+    /** App ditinggalkan: kamera dilepas (lampu mati) tapi pengirimnya TETAP ada, hanya diisi null
+     *  lewat replaceTrack. Tidak ada perundingan ulang selagi halaman di latar — yang sering
+     *  membuat sambungan macet dan suara dua arah hilang. */
+    async pauseCamera() {
+      if (!camSender) return false;
+      const t = camSender.track;
+      camPaused = true;
+      try { await camSender.replaceTrack(null); } catch (_) {}
+      if (t) { try { t.stop(); } catch (_) {} try { local?.removeTrack(t); } catch (_) {} }
+      set(state, { video: false, cam: null });
+      return true;
+    },
+    /** Kembali ke app: kamera dinyalakan lagi dan dipasang ke pengirim yang sama. */
+    async resumeCamera() {
+      if (!pc) return false;
+      if (!camSender) return api.setCamera(true);
+      if (camSender.track && camSender.track.readyState === 'live') { camPaused = false; return true; }
+      if (resumingCam) return false;
+      resumingCam = true;
+      let t = null;
+      try {
+        try {
+          t = (await navigator.mediaDevices.getUserMedia({ video: { ...CAM, facingMode: { ideal: facing } } })).getVideoTracks()[0];
+        } catch (e) { camFail = camReason(e); }
+        if (!t) { set(state, { video: false, cam: camFail || 'failed' }); return false; }
+        try { await camSender.replaceTrack(t); } catch (_) { try { t.stop(); } catch (__) {} return false; }
+      } finally { resumingCam = false; }
+      camPaused = false;
+      local?.addTrack(t);
+      camFail = null;
+      tuneVideo();
+      set(state, { video: true, cam: null });
+      return true;
     },
 
     get camProblem() { return camFail; },
@@ -641,7 +717,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
         const a = local.getAudioTracks()[0];
         if (!a || a.readyState === 'ended') await api.setAudioSource(audioDev, musicMode);
         const v = camSender?.track;
-        if (camSender && (!v || v.readyState === 'ended')) await swapCam(facing);
+        if (camSender && !camPaused && (!v || v.readyState === 'ended')) await swapCam(facing);
         // Sambungan yang sempat putus karena jaringan HP tertidur: minta jalur baru.
         if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
           try { pc.restartIce(); } catch (_) {}
