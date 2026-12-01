@@ -659,10 +659,9 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
     async ensureMic() {
       if (!pc || !local || reacquiring) return true;
       const fix = async () => {
-        reacquiring = true;
         try { return await api.setAudioSource(audioDev, musicMode); }
         catch (_) { return false; }
-        finally { reacquiring = false; mutedTicks = 0; stallTicks = 0; lastCT = -1; zeroMs = 0; }
+        finally { mutedTicks = 0; stallTicks = 0; lastCT = -1; zeroMs = 0; }
       };
       const a = local.getAudioTracks()[0];
       if (!a || a.readyState !== 'live') return fix();
@@ -675,7 +674,9 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
       if (!p) return true;
       if (p.ctx.state !== 'running') { try { await p.ctx.resume(); } catch (_) {} return true; }
       const ct = p.ctx.currentTime;
-      if (ct === lastCT) { if (++stallTicks >= 2) return fix(); } else { stallTicks = 0; lastCT = ct; }
+      // Halaman di latar: jam audio boleh berhenti, itu bukan mikrofon rusak.
+      if (typeof document !== 'undefined' && document.hidden) { stallTicks = 0; lastCT = -1; }
+      else if (ct === lastCT) { if (++stallTicks >= 3) return fix(); } else { stallTicks = 0; lastCT = ct; }
       const now = Date.now(), dt = lastCheck ? Math.min(now - lastCheck, 3000) : 1000;
       lastCheck = now;
       // Dibisukan sendiri, atau app sedang di latar: nol itu wajar.
@@ -701,6 +702,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
     async setAudioSource(deviceId, music = false) {
       musicMode = !!music;
       audioDev = deviceId || '';
+      reacquiring = true;   // penjaga mikrofon menunggu sampai penggantian ini selesai
       try {
         const st = await navigator.mediaDevices.getUserMedia({ audio: audioFor(deviceId, music), video: false });
         const t = st.getAudioTracks()[0];
@@ -719,6 +721,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
         set(state, { audio: deviceId || 'default', music: musicMode });
         return true;
       } catch (e) { oops(e); return false; }
+      finally { reacquiring = false; }
     },
     /** Stream layar kita sendiri, supaya halaman bisa menampilkannya berdampingan
      *  dengan kamera — bukan menggantikannya. */

@@ -1126,7 +1126,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         const sel = q('#clVoc');
         const keep = sel.value;
         sel.innerHTML = '<option value="">Choose a vocalist…</option>'
-          + list.map((v) => `<option value="${v.id}">${v.display_name}</option>`).join('');
+          + list.map((v) => `<option value="${v.id}">${String(v.display_name).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]))}</option>`).join('');
         if (keep) sel.value = keep;
       } else if (!room) {
         await ensureRoom();
