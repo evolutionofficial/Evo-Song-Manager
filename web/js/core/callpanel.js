@@ -29,6 +29,7 @@ const I = {
   shareOff: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M9 21h6M12 17v4"/><path d="M3 3l18 18"/></svg>',
   pip: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12" y="11" width="8" height="6.5" rx="1.5" fill="currentColor" stroke="none"/></svg>',
   end: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>',
   flip: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><path d="M9 14a3 3 0 0 0 5.2 2"/><path d="M15 13a3 3 0 0 0-5.2-2"/><path d="M14.2 16.6V16h.6M9.8 10.4v.6h-.6"/></svg>',
 };
 
@@ -71,6 +72,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
   // Slot A dan B: masing-masing satu perangkat masukan. Hanya SATU yang hidup pada satu waktu.
   const slots = { A: { dev: '', music: false }, B: { dev: '', music: true } };
   let activeSlot = 'A';
+  let abOpen = false;       // pemilih perangkat A/B terbuka di tengah panggilan
   // Apa yang BENAR-BENAR terpasang di stream pratinjau saat ini, bukan apa yang dipilih di
   // layar. Pratinjau pertama diminta tanpa deviceId dengan pemrosesan suara menyala — persis
   // sama dengan slot A bawaan, jadi tidak perlu diminta ulang saat halaman baru dibuka.
@@ -164,6 +166,8 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         </div>
         <p class="note" data-abnote></p>
         <p class="note cl-outnote" data-outnote hidden></p>
+        <!-- Hanya tampil selama panggilan: membuka pemilih perangkat A/B dan Out TANPA menutup panggilan. -->
+        <button class="cl-abtab cl-abgear" data-abedit type="button" aria-label="Choose input sources" aria-expanded="false">${I.sliders}</button>
       </div>` : ''}
 
       <div class="cl-meter" data-meterbox>
@@ -183,7 +187,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         <button class="st-btn" data-cam hidden aria-label="Turn camera off"></button>
         <button class="st-btn" data-flip hidden aria-label="Switch camera"></button>
         ${isHost ? '<button class="st-btn" data-share hidden aria-label="Share screen"></button>' : ''}
-        ${isHost ? '<button class="st-btn" data-pip hidden aria-label="Picture in picture"></button>' : ''}
+        <button class="st-btn" data-pip hidden aria-label="Picture in picture"></button>
         <button class="st-btn st-end" data-end hidden aria-label="Hang up"></button>
       </div>
       ${isHost ? '<p class="note" data-hint></p>' : ''}
@@ -293,6 +297,9 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     // PERSIAPAN. Begitu panggilan dimulai (memanggil, menyambung, tersambung) semuanya
     // disembunyikan; di admin tinggal tombol A dan B untuk berpindah sumber.
     q('.cl-wrap').classList.toggle('incall', ['calling', 'connecting', 'live'].includes(state));
+    if (!inCall()) abOpen = false;
+    q('.cl-wrap').classList.toggle('ab-open', abOpen);
+    const gear = q('[data-abedit]'); if (gear) gear.setAttribute('aria-expanded', String(abOpen));
     document.body.classList.toggle('cl-live', full && !away);
     q('.cl-wrap').classList.toggle('rear', voice?.facing === 'environment');
 
@@ -300,6 +307,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     err.hidden = !lastError;
     if (lastError) err.textContent = lastError;
 
+    syncBackGuard();
     paintVol();
     const sn = q('[data-sharenote]');
     if (sn) { sn.hidden = !shareNote; sn.textContent = shareNote; }
@@ -828,8 +836,14 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         paint();
         return;
       }
-      // Tombol PIP hanya ada di sisi admin: Jeffry yang berpindah ke DAW sambil tetap ingin
-      // melihat wajah vokalis. Vokalis sengaja tetap tiga tombol saja, sesuai permintaannya.
+      // Tombol Inputs: buka/tutup pemilih perangkat A/B selama panggilan (lihat CSS .ab-open).
+      if (e.target.closest('[data-abedit]')) {
+        abOpen = !abOpen;
+        // Daftar perangkat diperbarui saat dibuka: kabel/antarmuka yang dicolok selama panggilan ikut muncul.
+        if (abOpen) { await fillDevices(); fillOutputs().catch(() => {}); }
+        paint();
+        return;
+      }
       const tab = e.target.closest('[data-abtab]');
       if (tab) {
         activeSlot = tab.dataset.abtab;
@@ -839,6 +853,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         else await applySlotToPreview();
         return;
       }
+      // Tombol PIP ada di admin dan vokalis: jendela kecil lawan bicara saat pindah ke aplikasi lain.
       if (e.target.closest('[data-pip]')) { await enterPip(); return; }
       if (e.target.closest('[data-end]')) { voice?.hangUp(); shareOn = false; paint(); return; }
     } catch (err) { onError?.(err); }
@@ -930,19 +945,40 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
   }
   function armAutoPip() {
     try {
-      navigator.mediaSession?.setActionHandler('enterpictureinpicture', state === 'live' && isHost ? () => { enterPip(); } : null);
+      navigator.mediaSession?.setActionHandler('enterpictureinpicture', state === 'live' ? () => { enterPip(); } : null);
     } catch (_) { /* browser lama: tombol PIP tetap ada */ }
   }
 
-  if (isHost) {
-    document.addEventListener('visibilitychange', () => {
-      if (state !== 'live') return;
-      if (document.hidden) { if (!document.pictureInPictureElement) enterPip(); }
-      else if (inOurPip()) stopPip();
-    });
-    // Kembali ke jendela ini tanpa berganti tab (mis. dari DAW): tutup PiP juga.
-    window.addEventListener('focus', () => { if (inOurPip() && !document.hidden) stopPip(); });
+  // Berlaku untuk admin DAN vokalis: ditinggalkan ke aplikasi lain (WhatsApp, YouTube) selagi
+  // menelepon → wajah lawan bicara tetap tampil di jendela kecil, panggilan tidak putus.
+  document.addEventListener('visibilitychange', () => {
+    if (state !== 'live') return;
+    if (document.hidden) { if (!document.pictureInPictureElement) enterPip(); }
+    else if (inOurPip()) stopPip();
+  });
+  // Kembali ke jendela ini tanpa berganti tab (mis. dari DAW): tutup PiP juga.
+  window.addEventListener('focus', () => { if (inOurPip() && !document.hidden) stopPip(); });
+
+  // Salah pencet keluar tidak boleh mematikan panggilan. Tombol Back HP: satu entri riwayat
+  // ditambahkan selama panggilan, jadi Back hanya memakai entri itu dan aplikasi tetap terbuka
+  // (panggilan hanya berakhir lewat tombol tutup telepon). Menutup tab/jendela di desktop
+  // diberi pertanyaan konfirmasi.
+  let backGuard = false;
+  function syncBackGuard() {
+    if (inCall() && !backGuard) { try { history.pushState({ fcCall: 1 }, '', location.href); backGuard = true; } catch (_) {} }
+    if (!inCall()) backGuard = false;
   }
+  window.addEventListener('popstate', () => {
+    if (!inCall() || !backGuard) return;
+    try { history.pushState({ fcCall: 1 }, '', location.href); } catch (_) {}
+    lastError = 'You are still in the call. Use the red button to hang up.';
+    paint();
+    setTimeout(() => { if (lastError && lastError.startsWith('You are still')) { lastError = null; paint(); } }, 3500);
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (!inCall()) return;
+    e.preventDefault(); e.returnValue = '';
+  });
 
   // Antarmuka audio bisa dicolok atau dicabut selagi halaman terbuka. Tanpa ini, daftar
   // perangkat menunjukkan sesuatu yang sudah tidak ada lagi.

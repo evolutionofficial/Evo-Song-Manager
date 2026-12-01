@@ -1,4 +1,5 @@
 // ADMIN — modul Orders: link YouTube yang dipesan vokalis, satu halaman, dikelompokkan per vokalis.
+// Daftarnya hanya berisi order yang menunggu Accept atau yang gagal diunduh; yang sudah di-Accept hilang.
 // Accept memasukkan order ke antrean; PC (program agen) membuat folder
 // D:\FIRST CLUB\<vokalis>\<tanggal> dan mengunduh mp3-nya. Gagal 3 kali: tombol Try again
 // berubah jadi Copy link supaya bisa diunduh manual di web.
@@ -61,8 +62,11 @@ function rowHtml(o) {
 
 function draw() {
   const el = $('ordAdmin');
-  const list = orders.filter((o) => o.status !== 'rejected');
-  if (!list.length) { el.innerHTML = `<div class="table"><div class="empty">No orders.</div></div>`; return; }
+  // Yang tampil hanya order yang masih butuh keputusan/tindakan: menunggu Accept, atau gagal diunduh
+  // (perlu Try again / Copy link). Begitu di-Accept (diunduh, selesai) order hilang dari daftar;
+  // statusnya tetap tersimpan di database.
+  const list = orders.filter((o) => o.status === 'waiting' || o.status === 'failed');
+  if (!list.length) { el.innerHTML = `<div class="table"><div class="empty">No orders waiting.</div></div>`; return; }
   el.innerHTML = state.vocalists.map((v) => {
     const mine = list.filter((o) => o.vocalist_id === v.id);
     if (!mine.length) return '';
