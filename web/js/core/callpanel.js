@@ -19,7 +19,7 @@
 import { createRoom } from '/js/core/room.js';
 import { createVoice } from '/js/core/voice.js';
 import { createMeter } from '/js/core/meter.js';
-import { audioFor } from '/js/core/voice.js';
+import { audioFor, camSize } from '/js/core/voice.js';
 
 const I = {
   call: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 10.5 19 7V17l-3.5-3.5"/><rect x="3" y="6" width="12.5" height="12" rx="2.5"/></svg>',
@@ -414,12 +414,15 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     return tip + ' [' + relay + ' · this side: ' + kinds(inf?.cands) + ' · other side: ' + kinds(inf?.rcands) + ']';
   }
 
+  // Selama jendela PiP kita terbuka, SUARA lawan bicara diputar oleh jendela PiP itu (HP tidak
+  // menjeda pemutar yang sedang di PiP), sedangkan pemutar di halaman dibisukan agar tidak dobel.
+  let pipAudio = false;
   const put = (sel, stream) => {
     const el = q(sel);
     if (!el) return;
     if (el.srcObject !== (stream || null)) el.srcObject = stream || null;
     const mine = !!stream && (stream === preview || stream === voice?.localStream || stream === voice?.screenStream);
-    el.muted = mine || (!!btrack && !!stream && stream === peerCam);
+    el.muted = mine || (!!btrack && !!stream && stream === peerCam) || pipAudio;
     el.hidden = !stream;
   };
 
@@ -563,7 +566,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         // (micForCall) dan dilepas lagi saat panggilan berakhir. Admin: mikrofon + kamera selalu
         // hidup selama di Meeting.
         audio: isHost ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: 'user' } },
+        video: { ...camSize(), facingMode: { ideal: 'user' } },
       });
       camProblem = null;
     } catch (e) {
@@ -964,10 +967,24 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     const src = (state === 'live' && peerCam) || null;
     if (v.srcObject !== src) {
       v.srcObject = src;
-      v.muted = true;
+      v.muted = !pipAudio;
       if (src) v.play?.().catch(() => {});
     }
   }
+  function setPipAudio(on) {
+    on = !!on && !btrack;            // penguat admin sudah memutar suaranya sendiri
+    if (pipAudio === on) return;
+    pipAudio = on;
+    const pv = pipEl();
+    if (pv) pv.muted = !on;
+    for (const v of mount.querySelectorAll('video')) {
+      if (v === pv || !v.srcObject) continue;
+      if (on) v.muted = true;
+    }
+    if (!on) layout();               // kembali ke halaman: pemutar biasa memegang suaranya lagi
+  }
+  document.addEventListener('enterpictureinpicture', (e) => { if (e.target === pipEl()) setPipAudio(true); }, true);
+  document.addEventListener('leavepictureinpicture', (e) => { if (e.target === pipEl()) { setPipAudio(false); replay(); } }, true);
   const inOurPip = () => !!document.pictureInPictureElement && document.pictureInPictureElement === pipEl();
   async function enterPip() {
     const v = pipEl();
@@ -1068,10 +1085,10 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     if (!voice || state !== 'live' || !mobileDevice) return;
     try {
       if (document.hidden) {
-        if (camOn && !camWasOn) { camWasOn = true; await voice.setCamera(false); camOn = false; paint(); }
+        if (camOn && !camWasOn) { camWasOn = true; await voice.pauseCamera(); camOn = false; paint(); }
       } else if (camWasOn) {
         camWasOn = false;
-        const got = await voice.setCamera(true);
+        const got = await voice.resumeCamera();
         camOn = !!got; paint();
       }
     } catch (e) { onError?.(e); }
