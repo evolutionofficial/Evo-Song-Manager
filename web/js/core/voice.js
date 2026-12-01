@@ -121,6 +121,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
   let muted = false;
   let wantVideo = false;
   let camSender = null;
+  let resumingCam = false;
   let camPaused = false;       // kamera dilepas karena app ditinggalkan (pengirim tetap ada)
   let micSender = null;        // supaya sumber suara bisa ditukar tanpa memutus panggilan
   let musicMode = false;       // true = jalur mutu musik (pemroses suara bicara dimatikan)
@@ -676,14 +677,18 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
     async resumeCamera() {
       if (!pc) return false;
       if (!camSender) return api.setCamera(true);
-      camPaused = false;
-      if (camSender.track && camSender.track.readyState === 'live') return true;
+      if (camSender.track && camSender.track.readyState === 'live') { camPaused = false; return true; }
+      if (resumingCam) return false;
+      resumingCam = true;
       let t = null;
       try {
-        t = (await navigator.mediaDevices.getUserMedia({ video: { ...CAM, facingMode: { ideal: facing } } })).getVideoTracks()[0];
-      } catch (e) { camFail = camReason(e); }
-      if (!t) { set(state, { video: false, cam: camFail || 'failed' }); return false; }
-      try { await camSender.replaceTrack(t); } catch (_) { try { t.stop(); } catch (__) {} return false; }
+        try {
+          t = (await navigator.mediaDevices.getUserMedia({ video: { ...CAM, facingMode: { ideal: facing } } })).getVideoTracks()[0];
+        } catch (e) { camFail = camReason(e); }
+        if (!t) { set(state, { video: false, cam: camFail || 'failed' }); return false; }
+        try { await camSender.replaceTrack(t); } catch (_) { try { t.stop(); } catch (__) {} return false; }
+      } finally { resumingCam = false; }
+      camPaused = false;
       local?.addTrack(t);
       camFail = null;
       tuneVideo();
