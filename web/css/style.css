@@ -1156,6 +1156,20 @@ body.cl-live #vCallPanel {
 .cl-wrap.incall .cl-ab { flex-direction: row; gap: 8px; }
 .cl-wrap.live.incall .cl-ab { width: auto; padding: 6px; border-radius: 999px; }
 
+/* Tombol "Inputs": hanya selama panggilan. Membuka pemilih perangkat A/B dan Out di tengah panggilan,
+   jadi sumber suara bisa diganti (mis. mikrofon kamera → line in) tanpa menutup telepon. */
+.cl-abgear { display: none; }
+.cl-wrap.incall .cl-abgear { display: inline-flex; align-items: center; justify-content: center; }
+.cl-wrap.incall.ab-open .cl-abgear { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cl-wrap.incall.ab-open .cl-ab { flex-direction: column; align-items: stretch; }
+.cl-wrap.incall.ab-open .cl-ab select { display: block; }
+.cl-wrap.incall.ab-open .cl-ab [data-outrow]:not([hidden]) { display: flex; }
+.cl-wrap.incall.ab-open .cl-ab .note:not([hidden]) { display: block; }
+.cl-wrap.incall.ab-open .cl-volrow .cl-ablbl { display: inline-flex; }
+.cl-wrap.live.incall.ab-open .cl-ab { width: min(380px, calc(100% - 24px)); padding: 10px; border-radius: 12px; }
+.cl-wrap.live.incall.ab-open .cl-abgear { align-self: flex-start; }
+.call-pill[hidden] { display: none; }
+
 /* ===== Admin tanpa berbagi layar: bingkai dibagi dua (wajah vokalis | wajah sendiri) ===== */
 .cl-stage.split .cl-main { right: 50%; width: 50%; object-fit: cover; }
 .cl-stage.split .cl-side { width: 50%; border-left: 1px solid var(--line); }

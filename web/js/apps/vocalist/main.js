@@ -35,6 +35,9 @@ function showView(v) {
   window.dispatchEvent(new CustomEvent('fc:view', { detail: v }));
 }
 
+// Pil "In a call · Return" (call.js) minta kembali ke Meeting.
+window.addEventListener('fc:openview', (e) => showView(e.detail));
+
 // Notifikasi "… is calling" masuk atau diketuk saat halaman ini sudah terbuka: langsung ke Meeting,
 // di mana tombol Answer akan muncul begitu panel masuk ke ruangnya.
 if ('serviceWorker' in navigator) {
