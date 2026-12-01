@@ -538,7 +538,6 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
       // yang masih menempel membuat tombol Call mati total tanpa satu pun pesan.
       if (pc && ['connecting', 'live', 'calling'].includes(state)) return;
       if (pc || local) teardown();
-      try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (_) {} // iOS: mikrofon tetap hidup sambil memutar suara lawan bicara
       wantVideo = video;
       myCallId = Math.random().toString(36).slice(2, 10);
       try {
@@ -849,13 +848,17 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
       try {
         const stats = await pc.getStats();
         let rtt = null, relay = false;
+        const io = { inA: 0, inV: 0, outA: 0, outV: 0 };
         stats.forEach((r) => {
+          // Byte yang benar-benar lewat, per arah dan jenis: inilah yang menjawab "terkirim tapi tidak sampai?"
+          if (r.type === 'inbound-rtp' && (r.kind === 'audio' || r.kind === 'video')) io[r.kind === 'audio' ? 'inA' : 'inV'] += r.bytesReceived || 0;
+          if (r.type === 'outbound-rtp' && (r.kind === 'audio' || r.kind === 'video')) io[r.kind === 'audio' ? 'outA' : 'outV'] += r.bytesSent || 0;
           if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.currentRoundTripTime != null) {
             rtt = Math.round(r.currentRoundTripTime * 1000);
           }
           if (r.type === 'local-candidate' && r.candidateType === 'relay') relay = true;
         });
-        return { rtt, relay };
+        return { rtt, relay, conn: pc.connectionState, ...io };
       } catch (e) { return null; }
     },
 

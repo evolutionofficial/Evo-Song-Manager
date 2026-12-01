@@ -290,7 +290,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
   const inCall = () => ['asking', 'calling', 'ringing', 'connecting', 'live'].includes(state);
 
   function paint() {
-    q('[data-state]').textContent = TEXT[state] || state;
+    q('[data-state]').textContent = (TEXT[state] || state) + (inCall() && diag ? ' · ' + diag : '');
     syncTone();
 
     // Saat tersambung, videonya memenuhi layar dan tombolnya melayang di atasnya —
@@ -771,7 +771,6 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         if (s === 'connecting' || s === 'live') clearRinging();
         if (s === 'idle' || s === 'failed') { preview = null; if (visible && !away) startPreview(); }
         if (s !== 'live') stopPip();
-        try { if (navigator.mediaSession) navigator.mediaSession.playbackState = s === 'live' ? 'playing' : 'none'; } catch (_) {}
         armAutoPip();
         if (s === 'failed') { stuckNote = inf?.note === 'stuck'; failInfo = { ...(inf || {}) }; }
         if (s !== 'failed' && s !== 'idle') stuckNote = false;
@@ -1024,7 +1023,16 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
 
   // Mikrofon dijaga selama panggilan: kalau mati atau terbisukan sistem, diminta ulang otomatis.
   let micTick = 0;
-  // Layar terkunci mematikan mikrofon di HP: selama panggilan layar dijaga tetap menyala (kalau didukung).
+  // Data sambungan di samping status ("In a call · direct · ↓ audio 120 kB video 800 kB · ↑ ..."), supaya
+  // kalau suara/gambar tidak sampai, terlihat apakah byte-nya memang tidak lewat, dan di arah mana.
+  let diag = '', diagTick = 0;
+  const kb = (n) => (n < 1024 ? '0' : Math.round(n / 1024)) + ' kB';
+  async function pollDiag() {
+    const qv = await voice?.quality?.().catch(() => null);
+    if (!qv) return;
+    diag = `${qv.conn || '…'} · ${qv.relay ? 'relay' : 'direct'} · ↓ audio ${kb(qv.inA)} video ${kb(qv.inV)} · ↑ audio ${kb(qv.outA)} video ${kb(qv.outV)}`;
+    const el = q('[data-state]'); if (el && inCall()) el.textContent = (TEXT[state] || state) + ' · ' + diag;
+  }  // Layar terkunci mematikan mikrofon di HP: selama panggilan layar dijaga tetap menyala (kalau didukung).
   let wake = null;
   async function holdScreen() {
     if (wake || document.hidden || !navigator.wakeLock) return;
@@ -1036,6 +1044,8 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
   document.addEventListener('pointerdown', () => { if (state === 'live') voice?.ensureMic?.().catch(() => {}); }, { capture: true, passive: true });
 
   function syncMicWatch() {
+    if (inCall() && !diagTick) diagTick = setInterval(() => { pollDiag(); }, 2000);
+    else if (!inCall() && diagTick) { clearInterval(diagTick); diagTick = 0; diag = ''; }
     if (state === 'live') holdScreen(); else dropScreen();
     if (state === 'live' && !micTick) micTick = setInterval(() => { voice?.ensureMic?.().catch(() => {}); }, 1000);
     else if (state !== 'live' && micTick) { clearInterval(micTick); micTick = 0; }
