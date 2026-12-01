@@ -1237,3 +1237,4 @@ body.cl-live #vCallPanel {
 .ord-thread > summary { cursor: pointer; font-size: 13px; color: var(--accent); }
 .ord-thread[open] > summary { margin-bottom: 8px; }
 dialog.messages { width: min(92vw, 480px); }
+.cl-meter[hidden] { display: none !important; }

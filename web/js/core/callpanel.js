@@ -8,6 +8,8 @@
 // tujuan rapat ini memang Jeffry yang memperlihatkan DAW-nya; tombol yang tidak dipakai
 // hanya menambah hal yang bisa salah ditekan di tengah rapat.
 //
+// Admin: kamera dan mikrofon HANYA hidup selama tab Meeting terbuka (lalu selalu hidup di situ).
+// Vokalis: hanya KAMERA yang hidup di tab Meeting; mikrofon baru menyala saat Call/Answer ditekan.
 // Kamera dan mikrofon HANYA hidup selama tab Meeting terbuka. Begitu orangnya pindah ke tab
 // lain (Songlist, Invoice, dsb.), panggilan ditutup dan semua perangkat dilepas — lampu kamera
 // mati. Kembali ke Meeting menyalakannya lagi. Tidak ada yang menyala di tab lain.
@@ -195,6 +197,8 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     </div>`;
 
   const q = (sel) => mount.querySelector(sel);
+  // Vokalis tidak punya mikrofon yang menyala sebelum menelepon, jadi meter masukan tidak ada gunanya.
+  if (!isHost) q('[data-meterbox]').hidden = true;
 
   // Notifikasi panggilan. Semuanya dimuat terpisah dan gagal dengan tenang: notifikasi adalah
   // tambahan, jadi masalah di sini tidak boleh mengganggu panggilannya sendiri.
@@ -552,7 +556,10 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
   async function openPreview() {
     try {
       preview = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        // Vokalis: pratinjau HANYA kamera. Mikrofonnya baru dinyalakan saat Call / Answer ditekan
+        // (micForCall) dan dilepas lagi saat panggilan berakhir. Admin: mikrofon + kamera selalu
+        // hidup selama di Meeting.
+        audio: isHost ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: 'user' } },
       });
       camProblem = null;
@@ -563,7 +570,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         : n === 'NotFoundError' ? 'nocam'
         : n === 'NotReadableError' ? 'busy' : 'failed';
       try {
-        preview = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        preview = isHost ? await navigator.mediaDevices.getUserMedia({ audio: true, video: false }) : null;
       } catch (_) { preview = null; }
     }
     // Tab Meeting sudah ditinggalkan selagi izin diproses: lepaskan lagi, jangan dibiarkan menyala.
@@ -579,6 +586,29 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     await fillDevices();
     await fillOutputs();
     await applySlotToPreview();
+  }
+
+  /** Vokalis: mikrofon dinyalakan HANYA saat Call / Answer ditekan (tindakan orang, jadi izinnya
+   *  sah diminta), lalu dipasang ke stream pratinjau (kamera) yang dipakai panggilan. Berakhirnya
+   *  panggilan menghentikan semua track-nya, jadi mikrofon mati lagi sendiri. */
+  async function micForCall() {
+    if (isHost) return true;
+    if (preview?.getAudioTracks().some((t) => t.readyState === 'live')) return true;
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      const t = st.getAudioTracks()[0];
+      if (!t) throw new Error('no microphone');
+      if (!preview) preview = new MediaStream();
+      preview.addTrack(t);
+      return true;
+    } catch (e) {
+      lastError = e?.name === 'NotAllowedError'
+        ? 'The microphone is blocked. Allow it in your browser settings, then press the button again.'
+        : 'The microphone could not start. Check that no other app is using it, then press the button again.';
+      paint();
+      return false;
+    }
   }
 
   /** Paksa suara panggilan keluar ke perangkat yang dipilih.
@@ -802,12 +832,13 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
   mount.addEventListener('click', async (e) => {
     try {
       if (e.target.closest('[data-go]')) {
-        if (state === 'ringing') { await voice.answer({ video: true, stream: preview }); return; }
+        if (state === 'ringing') { if (!(await micForCall())) return; await voice.answer({ video: true, stream: preview }); return; }
         // Dulu di sini ada `if (!room) return` tanpa kabar apa pun: kalau ruangnya gagal
         // dibuka, tombol Call jadi mati total tanpa satu pun pesan. Sekarang dicoba lagi.
         if (!room && !(await ensureRoom())) return;
         lastError = null;
         camOn = true;
+        if (!(await micForCall())) return;
         // Pratinjau yang sudah hidup dipakai langsung: tidak ada permintaan izin kedua.
         await voice.call({ video: true, stream: preview });
         ringPeer();            // lawan bicara belum membuka Meeting? bunyikan HP-nya
