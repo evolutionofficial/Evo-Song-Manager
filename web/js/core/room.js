@@ -70,6 +70,8 @@ export function createRoom({ code, role, onPeers, onSignal, onError }) {
         const done = (fn, arg) => { if (!settled) { settled = true; fn(arg); } };
         ch.subscribe((status, err) => {
           if (status === 'SUBSCRIBED') {
+            // Dipanggil lagi setiap kali saluran tersambung ulang (HP kembali dari latar, jaringan pulih):
+            // kehadiran dipasang ulang, kalau tidak sisi lain mengira kita sudah pergi.
             ch.track({ id: me, role, ...meta }).then(() => done(resolve), (e) => done(reject, e));
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             done(reject, err || new Error('tidak bisa masuk ruang: ' + status));
