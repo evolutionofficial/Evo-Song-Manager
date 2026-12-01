@@ -74,7 +74,8 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
   // Slot A dan B: masing-masing satu perangkat masukan. Hanya SATU yang hidup pada satu waktu.
   const slots = { A: { dev: '', music: false }, B: { dev: '', music: true } };
   let activeSlot = 'A';
-  let abOpen = false;       // pemilih perangkat A/B terbuka di tengah panggilan
+  let abOpen = false;
+  let slotApplied = false;  // slot A/B sudah dipasang ke panggilan yang sedang berjalan       // pemilih perangkat A/B terbuka di tengah panggilan
   // Apa yang BENAR-BENAR terpasang di stream pratinjau saat ini, bukan apa yang dipilih di
   // layar. Pratinjau pertama diminta tanpa deviceId dengan pemrosesan suara menyala — persis
   // sama dengan slot A bawaan, jadi tidak perlu diminta ulang saat halaman baru dibuka.
@@ -286,7 +287,9 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
 
   /** Panggilan sudah dijawab atau berakhir: notifikasi dering yang masih menempel tidak berguna lagi. */
   const clearRinging = () => import('/js/core/push.js').then((p) => p.clearRinging()).catch(() => {});
-  meter = createMeter(mount.querySelector('[data-meter]'));
+  // Meter hanya untuk admin. Di vokalis (sering iPhone) AudioContext tambahan pada mikrofon yang sedang
+  // dipakai panggilan bisa memindahkan suara ke speaker telinga atau mengganggu sesi audio.
+  meter = isHost ? createMeter(mount.querySelector('[data-meter]')) : null;
   const inCall = () => ['asking', 'calling', 'ringing', 'connecting', 'live'].includes(state);
 
   function paint() {
@@ -573,8 +576,9 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         preview = isHost ? await navigator.mediaDevices.getUserMedia({ audio: true, video: false }) : null;
       } catch (_) { preview = null; }
     }
-    // Tab Meeting sudah ditinggalkan selagi izin diproses: lepaskan lagi, jangan dibiarkan menyala.
-    if (!visible) {
+    // Tab Meeting sudah ditinggalkan selagi izin diproses, ATAU panggilan sudah dimulai dengan stream
+    // sendiri: lepaskan lagi. Kamera kedua yang hidup bersamaan membuat kamera panggilan dibisukan di HP.
+    if (!visible || ['asking', 'calling', 'connecting', 'live'].includes(state)) {
       try { for (const t of preview?.getTracks() || []) t.stop(); } catch (_) {}
       preview = null;
       return;
@@ -593,22 +597,12 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
    *  panggilan menghentikan semua track-nya, jadi mikrofon mati lagi sendiri. */
   async function micForCall() {
     if (isHost) return true;
-    if (preview?.getAudioTracks().some((t) => t.readyState === 'live')) return true;
-    try {
-      const st = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
-      const t = st.getAudioTracks()[0];
-      if (!t) throw new Error('no microphone');
-      if (!preview) preview = new MediaStream();
-      preview.addTrack(t);
-      return true;
-    } catch (e) {
-      lastError = e?.name === 'NotAllowedError'
-        ? 'The microphone is blocked. Allow it in your browser settings, then press the button again.'
-        : 'The microphone could not start. Check that no other app is using it, then press the button again.';
-      paint();
-      return false;
-    }
+    // Pratinjau kamera dilepas dulu, lalu panggilan meminta mikrofon + kamera dalam SATU permintaan
+    // (voice.call tanpa stream). Menambah mikrofon ke stream kamera yang sudah hidup lewat permintaan
+    // kedua bisa membisukan salah satunya di iPhone.
+    try { for (const t of preview?.getTracks() || []) t.stop(); } catch (_) {}
+    preview = null;
+    return true;
   }
 
   /** Paksa suara panggilan keluar ke perangkat yang dipilih.
@@ -760,7 +754,12 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
           const gotVideo = voice?.localStream?.getVideoTracks?.().length > 0;
           camProblem = inf.cam || (gotVideo ? null : camProblem);
         }
-        if (s === 'live' && isHost && (slots[activeSlot].dev || slots[activeSlot].music)) {
+        // Dulu ini jalan SETIAP kali status 'live' dilaporkan — termasuk dari setAudioSource sendiri —
+        // sehingga kalau pratinjau bukan stream panggilan (mis. panggilan kedua setelah vokalis lain),
+        // mikrofon diminta ulang tanpa henti dan suara/gambar ke vokalis tidak pernah stabil.
+        if (s === 'idle' || s === 'failed') slotApplied = false;
+        if (s === 'live' && isHost && !slotApplied && (slots[activeSlot].dev || slots[activeSlot].music)) {
+          slotApplied = true;
           // Pratinjau sudah memakai sumber yang dipilih, dan panggilan memakai ULANG stream
           // itu. Jadi kalau keduanya sama, tidak ada yang perlu diganti — meminta
           // getUserMedia lagi di sini hanya membuat suara tersendat di detik pertama.
@@ -769,7 +768,16 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
           if (!same) voice.setAudioSource(slots[activeSlot].dev, slots[activeSlot].music);
         }
         if (s === 'connecting' || s === 'live') clearRinging();
-        if (s === 'idle' || s === 'failed') { preview = null; if (visible && !away) startPreview(); }
+        if (s === 'idle' || s === 'failed') {
+          const alive = !!preview && preview.getTracks().length > 0
+            && preview.getTracks().every((t) => t.readyState === 'live')
+            && (isHost || !preview.getAudioTracks().length);   // vokalis: mikrofon tidak boleh tertinggal hidup
+          if (!alive) {
+            try { for (const t of preview?.getTracks() || []) t.stop(); } catch (_) {}
+            preview = null;
+            if (visible && !away) startPreview();
+          }
+        }
         if (s !== 'live') stopPip();
         armAutoPip();
         if (s === 'failed') { stuckNote = inf?.note === 'stuck'; failInfo = { ...(inf || {}) }; }

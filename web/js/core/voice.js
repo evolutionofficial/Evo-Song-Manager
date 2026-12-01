@@ -16,6 +16,10 @@
 // Kalau panggilan gagal, MUSIKNYA HARUS TETAP JALAN. Itu syarat utama di sini: semua kesalahan
 // ditangkap di dalam modul ini dan tidak pernah dibiarkan menjatuhkan sesi menyimak.
 
+const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent)
+  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+const ANDROID = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+
 const MIC = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 /* Dua jenis sumber suara, dengan kebutuhan yang BERLAWANAN.
@@ -664,6 +668,9 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
       if (!a || a.readyState !== 'live') return fix();
       if (a.muted) { if (++mutedTicks >= 2) return fix(); return true; }
       mutedTicks = 0;
+      // iPhone: tidak membuat AudioContext pada mikrofon panggilan (bisa memindahkan suara ke speaker
+      // telinga). Pemeriksaan track mati/terbisukan di atas tetap berlaku.
+      if (IOS) return true;
       const p = probeFor(a);
       if (!p) return true;
       if (p.ctx.state !== 'running') { try { await p.ctx.resume(); } catch (_) {} return true; }
@@ -676,7 +683,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
       p.an.getFloatTimeDomainData(p.buf);
       let pk = 0;
       for (let i = p.buf.length - 1024; i < p.buf.length; i++) { const v = Math.abs(p.buf[i]); if (v > pk) pk = v; }
-      if (pk > 0) { zeroMs = 0; deadRestarts = 0; return true; }
+      if (pk > 0 || !ANDROID) { zeroMs = 0; deadRestarts = 0; return true; }   // komputer: loopback DAW memang bisa nol mutlak
       zeroMs += dt;
       // Mode musik (loopback dari DAW) boleh benar-benar senyap antar lagu, jadi lebih sabar.
       if (zeroMs >= (musicMode ? 15000 : 4000)) {
