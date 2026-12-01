@@ -297,7 +297,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     // PERSIAPAN. Begitu panggilan dimulai (memanggil, menyambung, tersambung) semuanya
     // disembunyikan; di admin tinggal tombol A dan B untuk berpindah sumber.
     q('.cl-wrap').classList.toggle('incall', ['calling', 'connecting', 'live'].includes(state));
-    if (!inCall()) abOpen = false;
+    if (!inCall()) { abOpen = false; camWasOn = false; }
     q('.cl-wrap').classList.toggle('ab-open', abOpen);
     const gear = q('[data-abedit]'); if (gear) gear.setAttribute('aria-expanded', String(abOpen));
     document.body.classList.toggle('cl-live', full && !away);
@@ -308,6 +308,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     if (lastError) err.textContent = lastError;
 
     syncBackGuard();
+    syncMicWatch();
     paintVol();
     const sn = q('[data-sharenote]');
     if (sn) { sn.hidden = !shareNote; sn.textContent = shareNote; }
@@ -740,6 +741,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
         if (s === 'connecting' || s === 'live') clearRinging();
         if (s === 'idle' || s === 'failed') { preview = null; if (visible && !away) startPreview(); }
         if (s !== 'live') stopPip();
+        try { if (navigator.mediaSession) navigator.mediaSession.playbackState = s === 'live' ? 'playing' : 'none'; } catch (_) {}
         armAutoPip();
         if (s === 'failed') { stuckNote = inf?.note === 'stuck'; failInfo = { ...(inf || {}) }; }
         if (s !== 'failed' && s !== 'idle') stuckNote = false;
@@ -989,7 +991,32 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
     });
   }
 
-  window.addEventListener('pagehide', () => { stopPip(); stopMeter(); meter?.close(); boostOff(); leave(); });
+  // Mikrofon dijaga selama panggilan: kalau mati atau terbisukan sistem, diminta ulang otomatis.
+  let micTick = 0;
+  function syncMicWatch() {
+    if (state === 'live' && !micTick) micTick = setInterval(() => { voice?.ensureMic?.().catch(() => {}); }, 2500);
+    else if (state !== 'live' && micTick) { clearInterval(micTick); micTick = 0; }
+  }
+
+  // HP: begitu app ditinggalkan, kamera dimatikan (OS akan mematikannya juga) dan SUARA tetap
+  // tersambung; kembali ke app, kamera menyala lagi sendiri. Di komputer kamera tidak disentuh.
+  const mobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  let camWasOn = false;
+  document.addEventListener('visibilitychange', async () => {
+    if (!voice || state !== 'live' || !mobileDevice) return;
+    try {
+      if (document.hidden) {
+        if (camOn && !camWasOn) { camWasOn = true; await voice.setCamera(false); camOn = false; paint(); }
+      } else if (camWasOn) {
+        camWasOn = false;
+        const got = await voice.setCamera(true);
+        camOn = !!got; paint();
+      }
+    } catch (e) { onError?.(e); }
+  });
+
+  window.addEventListener('pagehide', () => { clearInterval(micTick); stopPip(); stopMeter(); meter?.close(); boostOff(); leave(); });
 
   /** Putar ulang semua video/suara di panel. Saat aplikasi ditinggalkan, HP menjeda pemutarnya
    *  dan tidak selalu memutarnya lagi sendiri — gejalanya: kembali ke aplikasi, gambar ada tapi
@@ -1012,6 +1039,7 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
   async function resume() {
     if (document.hidden || !voice || !inCall()) return;
     await voice.revive?.();
+    await voice.ensureMic?.();
     await replay();
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) resume(); });
