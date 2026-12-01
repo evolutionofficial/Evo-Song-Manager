@@ -93,6 +93,8 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
 
   let pc = null;
   let local = null;            // MediaStream dari mikrofon/kamera kita
+  let mutedTicks = 0;          // berapa kali berturut-turut mikrofon terlihat terbisukan oleh sistem
+  let reacquiring = false;     // ensureMic sedang meminta mikrofon baru
   let remote = null;
   let state = 'idle';
   let info = {};               // { relay, reason, rtt, video }
@@ -408,7 +410,11 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
     // `ready` adalah stream pratinjau yang sudah hidup di halaman. Memakainya ulang bukan
     // sekadar hemat: meminta getUserMedia untuk kedua kalinya membuat browser mematikan
     // pratinjau yang sedang tampil, dan di iOS bisa gagal sama sekali.
-    local = ready && ready.getAudioTracks().length ? ready : await getMedia(video);
+    // Stream pratinjau yang mikrofonnya sudah mati (dilepas panggilan sebelumnya, perangkat dicabut,
+    // diambil app lain) TIDAK dipakai: panggilannya akan bisu tanpa pesan apa pun. Minta yang baru.
+    const usable = ready && ready.getAudioTracks().some((t) => t.readyState === 'live');
+    if (ready && !usable) ready = null;
+    local = usable ? ready : await getMedia(video);
     if (local === ready) { wantVideo = local.getVideoTracks().length > 0; camFail = null; }
     for (const t of local.getAudioTracks()) t.enabled = !muted;
   }
@@ -612,6 +618,22 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
           try { pc.restartIce(); } catch (_) {}
         }
       } catch (e) { oops(e); }
+    },
+
+    /** Pengawas mikrofon. Dipanggil berkala selama panggilan dan saat app dibuka lagi: kalau mikrofon
+     *  yang sedang dikirim mati (dicabut, diambil app lain, HP menghentikannya) atau terbisukan oleh
+     *  sistem lebih dari beberapa detik, diminta ulang dan ditukar di tempat TANPA memutus panggilan.
+     *  Tidak menyentuh pilihan Mute orangnya sendiri (itu `enabled`, bukan `muted`/`readyState`). */
+    async ensureMic() {
+      if (!pc || !local || reacquiring) return true;
+      const a = local.getAudioTracks()[0];
+      if (a && a.readyState === 'live' && !a.muted) { mutedTicks = 0; return true; }
+      if (a && a.readyState === 'live' && a.muted && ++mutedTicks < 2) return true;   // gangguan sesaat
+      mutedTicks = 0;
+      reacquiring = true;
+      try { return await api.setAudioSource(audioDev, musicMode); }
+      catch (_) { return false; }
+      finally { reacquiring = false; }
     },
 
     get sharing() { return !!screenTrack; },
