@@ -95,6 +95,10 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
   let local = null;            // MediaStream dari mikrofon/kamera kita
   let mutedTicks = 0;          // berapa kali berturut-turut mikrofon terlihat terbisukan oleh sistem
   let reacquiring = false;     // ensureMic sedang meminta mikrofon baru
+  // Penjaga mikrofon (diadaptasi dari EvoMic di repo EvoTune). `probe` hanya MEMBACA track yang dikirim
+  // (tidak pernah disambung ke speaker), untuk tahu apakah isinya benar-benar ada suara.
+  let probe = null;            // { ctx, src, an, buf, track }
+  let stallTicks = 0, lastCT = -1, zeroMs = 0, deadRestarts = 0, lastCheck = 0;
   let remote = null;
   let state = 'idle';
   let info = {};               // { relay, reason, rtt, video }
@@ -470,10 +474,31 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
     catch (e) { if (!ignoreOffer) oops(e); }
   }
 
+  function closeProbe() {
+    try { probe?.src.disconnect(); } catch (_) {}
+    try { probe?.ctx.close(); } catch (_) {}
+    probe = null; stallTicks = 0; lastCT = -1; zeroMs = 0; deadRestarts = 0; lastCheck = 0;
+  }
+  function probeFor(track) {
+    if (probe && probe.track === track) return probe;
+    try { probe?.src.disconnect(); } catch (_) {}
+    try {
+      const ctx = probe?.ctx || new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(new MediaStream([track]));
+      const an = ctx.createAnalyser();
+      an.fftSize = 2048; an.smoothingTimeConstant = 0;
+      src.connect(an);                       // berhenti di sini: TIDAK ke ctx.destination
+      probe = { ctx, src, an, buf: new Float32Array(an.fftSize), track };
+      stallTicks = 0; lastCT = -1; zeroMs = 0;
+    } catch (_) { probe = null; }
+    return probe;
+  }
+
   function teardown() {
     ending = true;
     clearTimeout(stuckTimer); stuckTimer = null;
     try { for (const t of local?.getTracks() || []) t.stop(); } catch (_) {}
+    closeProbe();
     // screenTrack TIDAK dihentikan di sini: Jeffry bisa menyiapkan layar sebelum menelepon,
     // dan menutup panggilan tidak boleh ikut mematikan persiapannya. Yang dilepas hanya
     // pengirimnya; track-nya dihentikan lewat setScreen(false) atau saat panel ditutup.
@@ -513,6 +538,7 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
       // yang masih menempel membuat tombol Call mati total tanpa satu pun pesan.
       if (pc && ['connecting', 'live', 'calling'].includes(state)) return;
       if (pc || local) teardown();
+      try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (_) {} // iOS: mikrofon tetap hidup sambil memutar suara lawan bicara
       wantVideo = video;
       myCallId = Math.random().toString(36).slice(2, 10);
       try {
@@ -620,20 +646,45 @@ export function createVoice({ session, role, onState, onRemote, onError }) {
       } catch (e) { oops(e); }
     },
 
-    /** Pengawas mikrofon. Dipanggil berkala selama panggilan dan saat app dibuka lagi: kalau mikrofon
-     *  yang sedang dikirim mati (dicabut, diambil app lain, HP menghentikannya) atau terbisukan oleh
-     *  sistem lebih dari beberapa detik, diminta ulang dan ditukar di tempat TANPA memutus panggilan.
-     *  Tidak menyentuh pilihan Mute orangnya sendiri (itu `enabled`, bukan `muted`/`readyState`). */
+    /** Penjaga mikrofon (diadaptasi dari EvoMic). Dipanggil tiap detik selama panggilan dan saat app
+     *  dibuka lagi. Memulihkan mikrofon di tempat, TANPA memutus panggilan, bila:
+     *   - track-nya mati (dicabut, diambil app lain, HP menghentikannya),
+     *   - track terbisukan sistem >= 2 detik (telepon/alarm masuk, Siri),
+     *   - jam audio macet (konteks audio ditangguhkan/tersangkut),
+     *   - stream "hidup" tapi isinya nol mutlak (4 dtk; mode musik 15 dtk) — sebelum menyerah, maks 3x.
+     *  Pilihan Mute orangnya sendiri tidak dianggap rusak. */
     async ensureMic() {
       if (!pc || !local || reacquiring) return true;
+      const fix = async () => {
+        reacquiring = true;
+        try { return await api.setAudioSource(audioDev, musicMode); }
+        catch (_) { return false; }
+        finally { reacquiring = false; mutedTicks = 0; stallTicks = 0; lastCT = -1; zeroMs = 0; }
+      };
       const a = local.getAudioTracks()[0];
-      if (a && a.readyState === 'live' && !a.muted) { mutedTicks = 0; return true; }
-      if (a && a.readyState === 'live' && a.muted && ++mutedTicks < 2) return true;   // gangguan sesaat
+      if (!a || a.readyState !== 'live') return fix();
+      if (a.muted) { if (++mutedTicks >= 2) return fix(); return true; }
       mutedTicks = 0;
-      reacquiring = true;
-      try { return await api.setAudioSource(audioDev, musicMode); }
-      catch (_) { return false; }
-      finally { reacquiring = false; }
+      const p = probeFor(a);
+      if (!p) return true;
+      if (p.ctx.state !== 'running') { try { await p.ctx.resume(); } catch (_) {} return true; }
+      const ct = p.ctx.currentTime;
+      if (ct === lastCT) { if (++stallTicks >= 2) return fix(); } else { stallTicks = 0; lastCT = ct; }
+      const now = Date.now(), dt = lastCheck ? Math.min(now - lastCheck, 3000) : 1000;
+      lastCheck = now;
+      // Dibisukan sendiri, atau app sedang di latar: nol itu wajar.
+      if (muted || !a.enabled || (typeof document !== 'undefined' && document.hidden)) { zeroMs = 0; return true; }
+      p.an.getFloatTimeDomainData(p.buf);
+      let pk = 0;
+      for (let i = p.buf.length - 1024; i < p.buf.length; i++) { const v = Math.abs(p.buf[i]); if (v > pk) pk = v; }
+      if (pk > 0) { zeroMs = 0; deadRestarts = 0; return true; }
+      zeroMs += dt;
+      // Mode musik (loopback dari DAW) boleh benar-benar senyap antar lagu, jadi lebih sabar.
+      if (zeroMs >= (musicMode ? 15000 : 4000)) {
+        zeroMs = 0;
+        if (deadRestarts < (musicMode ? 1 : 3)) { deadRestarts++; return fix(); }
+      }
+      return true;
     },
 
     get sharing() { return !!screenTrack; },

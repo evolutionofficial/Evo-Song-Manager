@@ -993,8 +993,20 @@ export function createCallPanel({ mount, role, token = '', vocalists = null, tes
 
   // Mikrofon dijaga selama panggilan: kalau mati atau terbisukan sistem, diminta ulang otomatis.
   let micTick = 0;
+  // Layar terkunci mematikan mikrofon di HP: selama panggilan layar dijaga tetap menyala (kalau didukung).
+  let wake = null;
+  async function holdScreen() {
+    if (wake || document.hidden || !navigator.wakeLock) return;
+    try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener?.('release', () => { wake = null; }); } catch (_) { wake = null; }
+  }
+  function dropScreen() { try { wake?.release(); } catch (_) {} wake = null; }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && state === 'live') holdScreen(); });
+  // Ketukan apa pun membantu browser yang menahan konteks audio sampai ada tindakan orang.
+  document.addEventListener('pointerdown', () => { if (state === 'live') voice?.ensureMic?.().catch(() => {}); }, { capture: true, passive: true });
+
   function syncMicWatch() {
-    if (state === 'live' && !micTick) micTick = setInterval(() => { voice?.ensureMic?.().catch(() => {}); }, 2500);
+    if (state === 'live') holdScreen(); else dropScreen();
+    if (state === 'live' && !micTick) micTick = setInterval(() => { voice?.ensureMic?.().catch(() => {}); }, 1000);
     else if (state !== 'live' && micTick) { clearInterval(micTick); micTick = 0; }
   }
 
