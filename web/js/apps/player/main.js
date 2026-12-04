@@ -5,8 +5,10 @@ import { $ } from '/js/core/ui.js';
 import { safe, loadModules, installGlobalHandlers, report } from '/js/core/guard.js';
 import { esc, dateLabel } from '/js/core/format.js';
 import { photoUrl } from '/js/core/config.js';
+import { registerAudioCache } from '/js/core/offline-audio.js';
 
 installGlobalHandlers();
+registerAudioCache();
 
 const MODULES = [
   { key: 'audio', label: 'Audio player', path: '/js/apps/player/audio.js', el: 'audioBody' },

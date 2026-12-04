@@ -31,7 +31,7 @@ const I = {
 };
 
 let rep, songs, order, el;
-const st = { n: 0, playing: false, shuffle: false, repeat: false, volume: 0.8, muted: false, open: false };
+const st = { n: 0, playing: false, loading: false, shuffle: false, repeat: false, volume: 0.8, muted: false, open: false };
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem('fc.player.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -59,11 +59,16 @@ const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
   (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const volumeLocked = isIOS || (() => { try { const a = new Audio(); a.volume = 0.5; return a.volume !== 0.5; } catch { return false; } })();
 
+// Lagu yang gagal diputar lewat penyimpanan lokal (service worker, lihat sw.js "AUDIO LOKAL"):
+// sisa sesi ini diminta langsung dari jaringan (&nc=1), seperti sebelum penyimpanan lokal ada.
+const swBypass = new Set();
+
 /** URL audio untuk sebuah lagu, atau null kalau lagu ini belum punya M4A.
- *  ?v= berubah setiap ada file audio baru (revisi), supaya browser tidak memakai cache lama. */
+ *  ?v= berubah setiap ada file audio baru (revisi), supaya browser tidak memakai cache lama —
+ *  dan menjadi kunci salinan lokal di HP, jadi revisi otomatis diunduh ulang. */
 function audioUrl(song) {
   if (!song || !song.audio || !rep.token) return null;
-  return `/audio/${encodeURIComponent(rep.token)}/${encodeURIComponent(song.id)}?v=${encodeURIComponent(song.audio)}`;
+  return `/audio/${encodeURIComponent(rep.token)}/${encodeURIComponent(song.id)}?v=${encodeURIComponent(song.audio)}${swBypass.has(song.id) ? '&nc=1' : ''}`;
 }
 const hasAudio = (song) => !!audioUrl(song);
 
@@ -73,16 +78,26 @@ function engineLoad(song) {
   audio.removeAttribute('src');
   return false;
 }
+// "Loading…" di bar pemutar selama lagu belum mulai bunyi. Putar pertama sebuah lagu menunggu
+// unduhan penuh ke HP (beberapa detik), jadi harus kelihatan bahwa tombolnya sudah bekerja.
+function setLoading(v) {
+  if (st.loading === v) return;
+  st.loading = v;
+  if (el && cur()) render();
+}
+let playSeq = 0;
 async function enginePlay() {
   if (!audio.src) { toast('No audio yet for this song'); return false; }
   // Pemutar yang sudah error (mis. alirannya diputus HP saat aplikasi ditinggalkan) tidak mau
   // diputar lagi: sambung ulang dulu.
   if (needsHeal()) return (await heal(true)) && !audio.paused;
+  const mine = ++playSeq;
+  if (audio.readyState < 3) setLoading(true);
   try { await audio.play(); return true; } catch (e) {
     if (e && e.name === 'AbortError') return false; // diganti lagu lain sebelum mulai — normal
     if ((await heal(true)) && !audio.paused) return true;   // satu kali sambung ulang sebelum menyerah
     report('Player:play', e); toast("This song can't be played right now", 'bad'); return false;
-  }
+  } finally { if (mine === playSeq) setLoading(false); }
 }
 function engineSeek(frac) {
   const d = audio.duration;
@@ -133,7 +148,7 @@ for (const ev of ['waiting', 'stalled']) audio.addEventListener(ev, () => {
   clearTimeout(stallTimer);
   stallTimer = setTimeout(() => { if (st.playing && !audio.paused && audio.readyState < 3) heal(true); }, 8000);
 });
-audio.addEventListener('playing', () => clearTimeout(stallTimer));
+audio.addEventListener('playing', () => { clearTimeout(stallTimer); setLoading(false); });
 // Kembali ke aplikasi / jaringan kembali.
 function onBack() {
   if (document.hidden || !cur() || !audio.getAttribute('src')) return;
@@ -222,7 +237,7 @@ function render() {
     <div class="mb-prog"><i style="width:${p.pct}%"></i></div>
     <div class="mb-art ${rep.photo ? 'photo' : ''}" aria-hidden="true">${cover(s)}</div>
     <div class="mb-info"><div class="mb-title">${esc(s.title)}</div><div class="mb-sub">${
-      locked ? '<span class="lt-on">Listening with Jeffry</span>' : `${esc(rep.name)} · ${esc(dateLabel(s))}`
+      locked ? '<span class="lt-on">Listening with Jeffry</span>' : st.loading ? 'Loading…' : `${esc(rep.name)} · ${esc(dateLabel(s))}`
     }</div></div>
     <div class="mb-ctrls">${controls('mini')}</div>
     <div class="mb-vol">${volume()}</div>`;
@@ -234,7 +249,7 @@ function render() {
     </div>
     <div class="fp-body">
       <div class="cover fp-cover ${rep.photo ? 'photo' : ''}" aria-hidden="true">${cover(s)}</div>
-      <div class="fp-meta"><h2 class="p-title">${esc(s.title)}</h2><p class="p-sub">${esc(rep.name)} · ${esc(dateLabel(s))}</p></div>
+      <div class="fp-meta"><h2 class="p-title">${esc(s.title)}</h2><p class="p-sub">${st.loading ? 'Loading…' : `${esc(rep.name)} · ${esc(dateLabel(s))}`}</p></div>
       <div class="fp-prog"><div class="p-bar ${audio.src ? 'seek' : ''}" data-seek role="slider" tabindex="${audio.src ? 0 : -1}" aria-label="Position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p.pct)}"><div class="p-fill" style="width:${p.pct}%"></div><i class="p-knob" style="left:${p.pct}%"></i></div>
         <div class="p-times"><span>${p.cur}</span><span>${p.dur}</span></div></div>
       <div class="fp-ctrls">${controls('full')}</div>
@@ -374,6 +389,8 @@ export function mount(report_) {
   audio.addEventListener('error', () => {
     if (!audio.getAttribute('src') || healing) return;
     // Biasanya aliran yang terputus: coba sambung ulang (maks. 2 kali) sebelum menyerah.
+    // Kali pertama gagal, lagu ini diminta langsung dari jaringan (lewati salinan lokal).
+    if (healTries === 0 && cur()) swBypass.add(cur().id);
     if (healTries++ < 2) { heal(st.playing); return; }
     st.playing = false; render();
     toast("This song can't be played right now", 'bad');
