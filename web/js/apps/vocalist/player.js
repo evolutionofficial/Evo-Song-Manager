@@ -72,9 +72,16 @@ function audioUrl(song) {
 }
 const hasAudio = (song) => !!audioUrl(song);
 
+// Ganti lagu = lagu sebelumnya berhenti total: posisi terakhirnya dilupakan, jadi memutarnya lagi
+// selalu dari awal. loadGen membatalkan sambung-ulang (heal) lagu lama yang masih berjalan,
+// supaya tidak melompat ke posisi lama atau ikut bunyi di lagu yang baru.
+let loadGen = 0;
 function engineLoad(song) {
+  loadGen++;
+  try { audio.pause(); } catch {}
+  lastPos = 0;
   const url = audioUrl(song);
-  if (url) { audio.src = url; return true; }
+  if (url) { audio.src = url; try { audio.currentTime = 0; } catch {} return true; }
   audio.removeAttribute('src');
   return false;
 }
@@ -122,7 +129,7 @@ function heal(play) {
   if (healing) return healing;
   const url = audioUrl(cur());
   if (!url) return Promise.resolve(false);
-  const at = lastPos;
+  const at = lastPos, gen = loadGen;
   healing = new Promise((resolve) => {
     let t = 0;
     const done = (ok) => {
@@ -130,6 +137,7 @@ function heal(play) {
       clearTimeout(t); healing = null; resolve(ok);
     };
     const onMeta = async () => {
+      if (gen !== loadGen) return done(false);   // lagu sudah diganti: jangan seek/putar
       try { if (at && Number.isFinite(audio.duration)) audio.currentTime = Math.min(at, Math.max(0, audio.duration - 0.25)); } catch {}
       if (play) { try { await audio.play(); } catch {} }
       done(true);
