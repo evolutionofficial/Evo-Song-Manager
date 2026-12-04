@@ -3,8 +3,10 @@
 import { sb } from '/js/core/supabase.js';
 import { $ } from '/js/core/ui.js';
 import { safe, on, loadModules, installGlobalHandlers, report } from '/js/core/guard.js';
+import { registerAudioCache } from '/js/core/offline-audio.js';
 
 installGlobalHandlers();
+registerAudioCache();
 
 const MODULES = [
   { key: 'songlist', label: 'Songlist', path: '/js/apps/vocalist/songlist.js', el: 'songsBody' },
