@@ -22,7 +22,7 @@ const SOURCES = {
   devices: () => sb.from('devices').select('*').order('name'),
   conflicts: () => sb.rpc('song_conflicts'),
   purge: () => sb.rpc('purge_status'),
-  wav: () => sb.from('wav_uploads').select('id,song_id,revision,status,attempts,last_error,uploaded_at,size_bytes,drive_deleted_at,cleanup_eligible_at,sent_at,downloaded_at'),
+  wav: () => sb.from('wav_uploads').select('id,song_id,revision,status,in_staging,attempts,last_error,uploaded_at,size_bytes,drive_deleted_at,cleanup_eligible_at,sent_at,downloaded_at'),
 };
 
 /** Versi yang sedang aktif / sedang difinalisasi untuk satu lagu. */

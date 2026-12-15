@@ -33,10 +33,19 @@ KALAU GAGAL
 - Upload yang gagal dicoba lagi otomatis (30 detik, 1, 5, 15, 30 menit).
 - M4A tanpa WAV bernama sama tidak diunggah (ditunggu).
 
-UPLOAD WAV KE GOOGLE DRIVE (otomatis begitu audio + WAV lagu selesai terdaftar; tanpa Accept vokalis)
+UPLOAD WAV KE GOOGLE DRIVE (dua tahap: Staging, lalu folder vokalis)
 - Sekali saja per komputer: jalankan login-google.bat (Mac: node login-google.js),
   login dengan evolution.official.id@gmail.com, klik Allow.
-- WAV diunggah ke Drive: Evo Song Manager / Vokalis / Tanggal lagu siap / file.wav,
-  dicek MD5-nya. WAV di komputer TIDAK dihapus.
-- Kalau vokalis menekan Revision, file di Drive dihapus otomatis.
+- Begitu audio + WAV sebuah lagu selesai terdaftar, WAV langsung diunggah ke Drive:
+  First Club / Staging / file.wav. Ini singgahan sebelum vokalis menekan Accept.
+- Vokalis menekan Accept: file itu DIPINDAH (tidak diunggah ulang) ke
+  First Club / Vokalis / "Tanggal Accept file.wav". Karena filenya sudah ada di Drive,
+  Download dan Send to FC vokalis langsung jalan walau komputer ini sedang mati;
+  pemindahan folder menyusul begitu komputer menyala.
+- Render ulang sebelum Accept: file lama di Staging dibuang ke Trash, yang baru naik.
+- Kalau vokalis menekan Revision, file di Drive dihapus otomatis (ke Trash).
+- WAV di komputer TIDAK pernah dihapus. MD5 setiap unggahan dicek.
+- Setelah memperbarui kode ini, restart program (cek-sekarang.bat / install-autostart.bat).
+  Program versi lama tidak memahami Staging; database sengaja hanya memberinya lagu yang
+  sudah di-Accept sampai programnya diperbarui.
 - client_secret.json dan google-token.json berisi kunci. JANGAN dibagikan.
