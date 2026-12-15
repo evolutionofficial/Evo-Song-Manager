@@ -1,11 +1,12 @@
 // VOKALIS — modul Songlist (My Songs): lagu milik vokalis ini.
-// Tombol per lagu: belum di-Accept → [Accept] [▶]; sudah di-Accept → [Download WAV] [Send to FC] [▶].
-// Tombol status (kanan ikon unduh) berganti: Accept → Preparing… → Send to FC → Delivered
+// Tombol per lagu: [Download WAV] [Send to FC] [▶]. Tidak ada tombol Accept: server menandai lagu
+// siap sendiri begitu audio + WAV-nya terdaftar, dan WAV langsung naik ke Google Drive.
+// Tombol status (kanan ikon unduh) berganti: Preparing… → Send to FC → Delivered
 // (hijau: sudah dikirim ke First Club, operator belum mengunduh) → Ready (biru: operator sudah
 // mengunduh). Dua yang terakhir hanya tampilan, tidak bisa ditekan. Tidak ada status "Finish":
 // unduhan oleh vokalis sendiri tidak mengubah status, hanya menyembunyikan ikon unduh.
 // Revision & Redownload bukan tombol: klik kanan (desktop) / tekan lama (HP) pada lagu yang sudah
-// di-Accept → menu "Request a revision" (event 'fc:revision' ke send.js) dan "Redownload"
+// sudah siap → menu "Request a revision" (event 'fc:revision' ke send.js) dan "Redownload"
 // (aktif selama WAV masih ada di Google Drive).
 // All Song List ada di modul terpisah (allsongs.js), dibuka dari laci.
 // Tombol "Send to FC" mengirim event 'fc:send' ke modul Send (send.js).
@@ -52,7 +53,7 @@ function buttons(s) {
     return '<button class="sendbtn wait" disabled title="The studio is working on your revision">On revision</button>';
   }
   if (s.accepted_at) return downloadButton(s) + sendButton(s);
-  return `<button class="acceptbtn" data-accept="${s.n}" aria-label="Accept ${esc(s.title)}">${CHECK_ICON}<span>Accept</span></button>`;
+  return s.audio ? sendButton(s) : '';   // audio sudah ada tapi belum ditandai siap: "Preparing…"
 }
 
 function playButton(s) {
@@ -104,10 +105,10 @@ function redownload(n) {
   markDownloadedSoon(s);
 }
 
-// Revisi hanya bisa diminta untuk lagu yang sudah di-Accept dan belum sedang direvisi
+// Revisi hanya bisa diminta untuk lagu yang sudah siap (accepted_at terisi otomatis) dan belum sedang direvisi
 // (sama seperti syarat tombol Revision yang lama).
 const canRevise = (s) => !!s.accepted_at && !onRevision(s);
-// Riwayat balasan admin tersedia untuk lagu yang sudah di-Accept atau sedang direvisi.
+// Riwayat balasan admin tersedia untuk lagu yang sudah siap atau sedang direvisi.
 const canMessage = (s) => !!(s.accepted_at || s.revision_requested_at);
 
 // ---------- Menu klik kanan / tekan lama ----------
@@ -162,13 +163,6 @@ export function mount(report) {
   rep = report;
   on($('qSongs'), 'input', 'Songlist', render);
   on($('songsTable'), 'click', 'Songlist', (e) => {
-    const ab = e.target.closest('[data-accept]');
-    if (ab) {
-      // Accept dulu (lagu dikunci), baru tombol berubah jadi Send to FC. Diurus modul send.js.
-      if (window.FC_SEND?.ready) window.dispatchEvent(new CustomEvent('fc:accept', { detail: { n: Number(ab.dataset.accept) } }));
-      else toast('Accept is not available right now');
-      return;
-    }
     const dlb = e.target.closest('[data-vdl]');
     if (dlb) { // biarkan browser mengunduh; setelah itu ikon unduh hilang (status tidak berubah)
       toast('Download started');

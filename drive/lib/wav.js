@@ -1,6 +1,6 @@
 'use strict';
-// MEDIA — pekerjaan WAV: setelah vokalis menekan Accept, WAV diunggah ke Google Drive
-// (First Club / Vokalis / "YYYY-MM-DD Vokalis - Judul.wav", tanggal = tanggal Accept supaya urut),
+// MEDIA — pekerjaan WAV: begitu lagu siap (otomatis, tanpa Accept vokalis), WAV diunggah ke Google Drive
+// (First Club / Vokalis / "YYYY-MM-DD Vokalis - Judul.wav", tanggal = tanggal lagu siap supaya urut),
 // dicek MD5-nya, lalu dilaporkan.
 // Kalau vokalis menekan Revision, file di Drive dihapus. WAV di komputer TIDAK pernah dihapus.
 //
