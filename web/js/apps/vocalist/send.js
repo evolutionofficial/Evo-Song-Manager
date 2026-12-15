@@ -1,8 +1,10 @@
-// VOKALIS — modul Accept, Revision & Send to FC.
+// VOKALIS — modul Revision & Send to FC.
 //
-// Alur: lagu baru → tombol "Accept". Vokalis mendengarkan dulu; kalau sudah oke, tekan Accept
-// (lagu dikunci). Setelah itu muncul "Send to FC".
-// Revision = batalkan Accept + minta revisi (boleh dengan catatan); tombol kembali ke "Accept".
+// Alur: tidak ada tombol Accept. Begitu audio + WAV sebuah lagu selesai terdaftar, server sendiri
+// yang menandainya siap (auto_accept_song) dan WAV langsung diunggah ke Google Drive. Vokalis
+// tinggal mendengarkan; lalu muncul "Send to FC".
+// Revision = tarik lagu kembali (file Drive dihapus) + minta revisi (boleh dengan catatan);
+// begitu versi baru selesai dirender, lagu otomatis diunggah lagi.
 // Revision bukan tombol: diminta lewat klik kanan / tekan lama pada lagu (lihat songlist.js).
 // Send to FC: lagu muncul di halaman unduhan operator FC (/fc/<kode>). Vokalis memberi tahu
 // operator sendiri lewat WhatsApp. Status tombol: Send to FC → Delivered (terkirim) → Ready
@@ -12,31 +14,7 @@ import { toast } from '/js/core/ui.js';
 import { on, report } from '/js/core/guard.js';
 import { mountVocThread } from '/js/core/voc-thread.js';
 
-let rep, dlg, rdlg, sdlg, mdlg;
-
-function ask(song) {
-  return new Promise((resolve) => {
-    dlg.querySelector('.cf-title').textContent = song.title;
-    dlg.returnValue = '';
-    dlg.showModal();
-    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
-  });
-}
-
-async function accept(n) {
-  const s = rep.songs[n - 1];
-  if (!s || s.accepted_at) return;
-  if (!(await ask(s))) return;
-  const { data, error } = await Promise.resolve()
-    .then(() => sb.rpc('accept_song', { p_token: rep.token, p_song: s.id }))
-    .catch((e) => ({ error: e }));
-  if (error || !data) { report('Accept', error || new Error('no data')); return toast('Could not accept. Please try again.', 'bad'); }
-  s.accepted_at = data;
-  if (s.wav !== 'complete') s.wav = 'waiting';
-  window.dispatchEvent(new CustomEvent('fc:songs-changed'));
-  toast(`Accepted · preparing "${s.title}" for sending`);
-  watchWav();
-}
+let rep, rdlg, sdlg, mdlg;
 
 function askRevision(song) {
   return new Promise((resolve) => {
@@ -74,7 +52,7 @@ async function revision(n) {
   toast(`Revision requested · "${s.title}"`);
 }
 
-// Setelah Accept, WAV diunggah ke Google Drive oleh program di komputer studio.
+// Setelah lagu siap (otomatis), WAV diunggah ke Google Drive oleh program di komputer studio.
 // Selama ada lagu yang belum siap, status dicek ulang tiap 15 detik (hanya saat halaman terlihat).
 let wavTimer = null;
 const pendingWav = () => rep.songs.some((s) => s.accepted_at && (s.wav !== 'complete' || (s.sent_at && !s.fc_downloaded_at)));
@@ -133,25 +111,12 @@ async function send(n) {
 
 export function mount(report_) {
   rep = report_;
-  dlg = document.createElement('dialog');
-  dlg.className = 'confirm';
-  dlg.innerHTML = `<form method="dialog">
-      <h2>Accept this song?</h2>
-      <p class="cf-title"></p>
-      <p class="note">After accepting, this mixdown is locked and you can send it to FC. If something still needs fixing later, right-click the song (on phone: press and hold) and choose Request a revision.</p>
-      <div class="bar" style="margin:14px 0 0;justify-content:flex-end">
-        <button value="cancel">Not yet</button>
-        <button class="primary" value="ok">Accept</button>
-      </div>
-    </form>`;
-  document.body.appendChild(dlg);
-
   rdlg = document.createElement('dialog');
   rdlg.className = 'confirm';
   rdlg.innerHTML = `<form method="dialog">
       <h2>Request a revision?</h2>
       <p class="cf-title"></p>
-      <p class="note">Your Accept is cancelled and the song is unlocked, so a revised mixdown can be made.</p>
+      <p class="note">The current file is taken back and the song is unlocked, so a revised mixdown can be made. The new version is uploaded automatically once it is ready.</p>
       <label class="rv-label" for="rvNote">What should be changed? <span>(optional)</span></label>
       <textarea id="rvNote" rows="3" maxlength="500" placeholder="e.g. shorter intro, key down 1"></textarea>
       <div class="bar" style="margin:14px 0 0;justify-content:flex-end">
@@ -187,7 +152,6 @@ export function mount(report_) {
   document.body.appendChild(mdlg);
 
   on(window, 'fc:messages', 'Messages', (e) => openMessages(e.detail.n));
-  on(window, 'fc:accept', 'Accept', (e) => accept(e.detail.n));
   on(window, 'fc:revision', 'Revision', (e) => revision(e.detail.n));
   on(window, 'fc:send', 'Send to FC', (e) => send(e.detail.n));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && pendingWav()) { clearTimeout(wavTimer); wavTimer = null; refreshWav(); } });
