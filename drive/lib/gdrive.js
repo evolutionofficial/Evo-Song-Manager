@@ -101,7 +101,8 @@ function createDrive() {
 
   /** File yang sudah pernah diunggah untuk pekerjaan ini (kalau agent mati di tengah jalan). */
   async function findByJob(jobId) {
-    const f = await list(`appProperties has { key='evoUploadId' and value='${q(jobId)}' } and trashed = false`);
+    const f = await list(`appProperties has { key='evoUploadId' and value='${q(jobId)}' } and trashed = false`,
+      'files(id,name,md5Checksum,size,parents)');
     return f[0] || null;
   }
 
@@ -172,6 +173,32 @@ function createDrive() {
     return true;
   }
 
+  /**
+   * Pindahkan file ke folder lain (dan beri nama baru) TANPA mengunggah ulang: isi, ID, dan
+   * kapasitas Drive tetap sama. null = filenya tidak ada lagi (404).
+   */
+  async function move(id, parentId, name) {
+    const cur = await req(`${API}/files/${encodeURIComponent(id)}?fields=id,name,parents,trashed&supportsAllDrives=true`,
+      { headers: await auth() });
+    if (cur.status === 404) return null;
+    if (!cur.ok) throw await fail(cur, 'Drive (cek folder)');
+    const f = await cur.json();
+    if (f.trashed) return null;
+    const parents = f.parents || [];
+    if (parents.length === 1 && parents[0] === parentId && f.name === name) return f;   // sudah di tempatnya
+    const qs = new URLSearchParams({ fields: 'id,name,parents', supportsAllDrives: 'true' });
+    if (!parents.includes(parentId)) qs.set('addParents', parentId);
+    const remove = parents.filter((p) => p !== parentId);
+    if (remove.length) qs.set('removeParents', remove.join(','));
+    const res = await req(`${API}/files/${encodeURIComponent(id)}?${qs}`, {
+      method: 'PATCH', headers: { ...(await auth()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw await fail(res, 'Drive (pindah folder)');
+    return await res.json();
+  }
+
   /** Hapus permanen. Hanya untuk sampah kita sendiri: sisa unggahan yang gagal/terpotong. */
   async function remove(id) {
     const res = await req(`${API}/files/${encodeURIComponent(id)}`, { method: 'DELETE', headers: await auth() });
@@ -180,7 +207,7 @@ function createDrive() {
     return true;
   }
 
-  return { token, folderPath, findByJob, upload, remove, trash, info };
+  return { token, folderPath, findByJob, upload, move, remove, trash, info };
 }
 
 /** MD5 file tanpa memuat seluruh file ke memori. */

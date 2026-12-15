@@ -178,6 +178,11 @@ function wavBadge(s) {
   } else if (w.status === 'complete' && w.sent_at) {
     map.complete = ['warn', 'Sent to FC', `Sent by the vocalist ${fmtDate(w.sent_at)} — waiting for FC to download`];
   }
+  if (w.status === 'complete' && w.in_staging && !s.accepted_at) {
+    map.complete = ['wav ok', 'In Staging', `WAV is on Google Drive in the Staging folder (${fmtDate(w.uploaded_at)}${mb}). It moves to the vocalist folder after the vocalist accepts.`];
+  } else if (w.status === 'complete' && w.in_staging) {
+    map.complete = ['warn', 'Moving to folder', 'Accepted. Waiting for the studio computer to move the file from Staging to the vocalist folder.'];
+  }
   const [cls, label, tip] = map[w.status] || ['muted', w.status, ''];
   return ` <span class="badge ${cls}" title="${esc(tip)}">${esc(label)}</span>`;
 }
