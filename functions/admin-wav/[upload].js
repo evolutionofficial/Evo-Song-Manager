@@ -50,12 +50,14 @@ export async function onRequest({ request, env, params }) {
   const id = String(params.upload || '');
   if (!UUID_RE.test(id)) return json(404, { error: 'bad id' });
   if (!configured(env)) return json(503, { error: 'Google Drive is not connected on the server' });
-  const jwt = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  // Dua pemanggil: admin di browser (token login) atau Evo Assistant di PC (kunci agen 'evo').
+  const evo = request.headers.get('x-evo-secret') || '';
+  const jwt = evo ? SUPABASE_KEY : (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!jwt) return json(401, { error: 'login required' });
 
   let info;
-  try { info = await rpcAs(jwt, 'admin_rescue_info', { p_upload: id }); }
-  catch (e) { return json(/not admin|JWT/i.test(e.message) ? 403 : 409, { error: e.message }); }
+  try { info = await rpcAs(jwt, evo ? 'evo_rescue_info' : 'admin_rescue_info', evo ? { p_secret: evo, p_upload: id } : { p_upload: id }); }
+  catch (e) { return json(/not admin|JWT|agent secret/i.test(e.message) ? 403 : 409, { error: e.message }); }
 
   const buf = await request.arrayBuffer();
   const size = buf.byteLength;
@@ -90,7 +92,8 @@ export async function onRequest({ request, env, params }) {
   if (Number(file.size) !== size) return json(502, { error: `Drive size mismatch (${file.size} vs ${size})` });
 
   try {
-    await rpcAs(jwt, 'admin_rescue_complete', { p_upload: id, p_drive_file_id: file.id, p_size: size, p_md5: file.md5Checksum });
+    const done = { p_upload: id, p_drive_file_id: file.id, p_size: size, p_md5: file.md5Checksum };
+    await rpcAs(jwt, evo ? 'evo_rescue_complete' : 'admin_rescue_complete', evo ? { p_secret: evo, ...done } : done);
   } catch (e) {
     return json(409, { error: 'uploaded to Drive but status not saved: ' + e.message, drive_file_id: file.id });
   }
