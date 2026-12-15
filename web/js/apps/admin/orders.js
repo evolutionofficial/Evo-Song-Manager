@@ -60,7 +60,28 @@ function rowHtml(o) {
   </div>`;
 }
 
+/** Tombol "Return orders": per vokalis, kembalikan 1-3 order terakhir ke waiting. */
+function drawReturn() {
+  const el = $('ordReturn');
+  const rows = state.vocalists.map((v) => {
+    const n = new Set(
+      orders
+        .filter((o) => o.vocalist_id === v.id && ['accepted', 'done', 'failed'].includes(o.status))
+        .map((o) => o.group_id || o.id),
+    ).size;
+    if (!n) return '';
+    const btns = [1, 2, 3].filter((k) => k <= n)
+      .map((k) => `<button data-ret="${esc(v.id)}" data-n="${k}">Last ${k}</button>`).join('');
+    return `<div class="ord-row"><span class="ord-url"><b>${esc(v.display_name)}</b></span>${btns}</div>`;
+  }).join('');
+  if (!rows) { el.innerHTML = ''; return; }
+  el.innerHTML = `<h2>Return orders</h2>
+    <p class="sub">Send a vocalist's latest orders back to waiting, so they can be accepted again. Downloaded files stay on the PC.</p>
+    <div class="table">${rows}</div>`;
+}
+
 function draw() {
+  drawReturn();
   const el = $('ordAdmin');
   // Yang tampil hanya order yang masih butuh keputusan/tindakan: menunggu Accept, atau gagal diunduh
   // (perlu Try again / Copy link). Begitu di-Accept (diunduh, selesai) order hilang dari daftar;
@@ -131,6 +152,13 @@ export async function init(c) {
       try { await navigator.clipboard.writeText(o.url); toast('Link copied'); }
       catch { window.prompt('Copy this link:', o.url); }
     }
+  });
+  on($('ordReturn'), 'click', 'Orders', async (e) => {
+    const b = e.target.closest('button[data-ret]'); if (!b) return;
+    const n = Number(b.dataset.n);
+    const name = state.vocalists.find((v) => v.id === b.dataset.ret)?.display_name || 'this vocalist';
+    if (!confirm(`Send the last ${n} order(s) from ${name} back to waiting?`)) return;
+    return act('admin_return_orders', { p_vocalist: b.dataset.ret, p_count: n }, 'Order(s) returned to waiting');
   });
   on($('ordReload'), 'click', 'Orders', async () => { if (await load()) draw(); });
   // Status, persen unduhan, dan lencana jumlah order menunggu ikut diperbarui.
