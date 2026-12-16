@@ -39,12 +39,11 @@ install_agent () { # label folder script
 <plist version="1.0"><dict>
   <key>Label</key><string>$label</string>
   <key>ProgramArguments</key><array><string>$NODE</string><string>$wd/$script</string></array>
-  <key>WorkingDirectory</key><string>$wd</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
   <key>StandardOutPath</key><string>/dev/null</string>
-  <key>StandardErrorPath</key><string>$wd/launchd-error.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/$label.log</string>
 </dict></plist>
 PLIST
   # launchd kadang butuh sebentar setelah bootout; coba beberapa kali.
